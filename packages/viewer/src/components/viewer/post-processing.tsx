@@ -47,12 +47,25 @@ const RETRY_DELAY_MS = 500
 const DARK_BG = '#1f2433'
 const LIGHT_BG = '#ffffff'
 
+// ErgoSafe customization: hover outline colors in delete mode.
+// Set via window.__ergosafeDeleteMode__ = true from ErgoSafe's DeleteModeEnhancer.
+// Upstream Pascal uses blue (0x00aaff) + yellow (0xf3ff47) hover outline unconditionally.
+const HOVER_DEFAULT_VISIBLE = 0x00_aa_ff
+const HOVER_DEFAULT_HIDDEN = 0xf3_ff_47
+const HOVER_DELETE_VISIBLE = 0xff_33_33
+const HOVER_DELETE_HIDDEN = 0xaa_00_00
+
 const PostProcessingPasses = () => {
   const { gl: renderer, scene, camera } = useThree()
   const renderPipelineRef = useRef<RenderPipeline | null>(null)
   const hasPipelineErrorRef = useRef(false)
   const retryCountRef = useRef(0)
   const [isInitialized, setIsInitialized] = useState(false)
+
+  // ErgoSafe customization: refs to hover outline color uniforms so useFrame can
+  // swap them reactively when delete mode toggles, without rebuilding the pipeline.
+  const hoverVisibleColorRef = useRef<ReturnType<typeof uniform> | null>(null)
+  const hoverHiddenColorRef = useRef<ReturnType<typeof uniform> | null>(null)
 
   // Background color uniform — updated every frame via lerp, read by the TSL pipeline.
   // Initialised from the current theme so there's no flash on first render.
@@ -224,8 +237,12 @@ const PostProcessingPasses = () => {
         const edgeGlow = uniform(0.5)
         const edgeThickness = uniform(1.5)
         const pulsePeriod = uniform(3)
-        const visibleEdgeColor = uniform(new Color(0x00_aa_ff))
-        const hiddenEdgeColor = uniform(new Color(0xf3_ff_47))
+        const visibleEdgeColor = uniform(new Color(HOVER_DEFAULT_VISIBLE))
+        const hiddenEdgeColor = uniform(new Color(HOVER_DEFAULT_HIDDEN))
+        // ErgoSafe customization: expose these uniforms so useFrame can swap
+        // them to red when delete mode is active.
+        hoverVisibleColorRef.current = visibleEdgeColor
+        hoverHiddenColorRef.current = hiddenEdgeColor
 
         const outlinePass = outline(scene, camera, {
           selectedObjects: useViewer.getState().outliner.hoveredObjects,
@@ -287,6 +304,17 @@ const PostProcessingPasses = () => {
     bgTarget.current.set(useViewer.getState().theme === 'dark' ? DARK_BG : LIGHT_BG)
     bgCurrent.current.lerp(bgTarget.current, Math.min(delta, 0.1) * 4)
     bgUniform.current.value.copy(bgCurrent.current)
+
+    // ErgoSafe customization: swap hover outline colors to red in delete mode.
+    if (hoverVisibleColorRef.current && hoverHiddenColorRef.current) {
+      const deleteMode =
+        typeof window !== 'undefined' &&
+        (window as unknown as { __ergosafeDeleteMode__?: boolean }).__ergosafeDeleteMode__ === true
+      const visibleHex = deleteMode ? HOVER_DELETE_VISIBLE : HOVER_DEFAULT_VISIBLE
+      const hiddenHex = deleteMode ? HOVER_DELETE_HIDDEN : HOVER_DEFAULT_HIDDEN
+      ;(hoverVisibleColorRef.current.value as Color).setHex(visibleHex)
+      ;(hoverHiddenColorRef.current.value as Color).setHex(hiddenHex)
+    }
 
     if (hasPipelineErrorRef.current || !renderPipelineRef.current) {
       return
